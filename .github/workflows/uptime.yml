@@ -1,0 +1,92 @@
+name: Uptime
+
+# Checks the Greystone Estates West sites every 5 minutes.
+# When something goes down: a text (Twilio) and a failed run (GitHub emails the repo owner).
+# While it stays down: a reminder text every 60 minutes. When it recovers: one "back up" text.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_text:
+        description: "Send a test text"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Restore last state
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: uptime-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: uptime-state-
+
+      - name: Check sites
+        env:
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_FROM: ${{ secrets.TWILIO_FROM }}
+          ALERT_PHONE: ${{ secrets.ALERT_PHONE }}
+          TEST_TEXT: ${{ inputs.test_text }}
+        run: |
+          set -u
+          text() {
+            curl -fsS -o /dev/null -u "$TWILIO_ACCOUNT_SID:$TWILIO_AUTH_TOKEN" \
+              --data-urlencode "To=$ALERT_PHONE" --data-urlencode "From=$TWILIO_FROM" \
+              --data-urlencode "Body=$1" \
+              "https://api.twilio.com/2010-04-01/Accounts/$TWILIO_ACCOUNT_SID/Messages.json" \
+              && echo "Texted: $1" || echo "::warning::Text failed: $1"
+          }
+
+          if [ "${TEST_TEXT:-false}" = "true" ]; then
+            text "Greystone uptime check: test text. Alerts are working."
+          fi
+
+          failed=()
+          check() {
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
+              --retry 2 --retry-delay 15 --retry-all-errors "$2" || true)
+            if [ "$code" = "200" ]; then echo "OK   $1"; else echo "DOWN $1 (HTTP $code)"; failed+=("$1 ($code)"); fi
+          }
+          check "Voting site" "https://vote.greystoneestateswest.com/"
+          check "Voting API"  "https://api.greystoneestateswest.com/health/ready"
+          check "HOA website" "https://greystoneestateswest.com/"
+
+          mkdir -p state
+          prev=$(cat state/status 2>/dev/null || echo "up")
+          last_alert=$(cat state/last_alert 2>/dev/null || echo 0)
+          now=$(date +%s)
+
+          if [ ${#failed[@]} -eq 0 ]; then
+            if [ "$prev" = "down" ]; then text "Greystone sites are back up."; fi
+            echo up > state/status
+            exit 0
+          fi
+
+          echo down > state/status
+          msg="Greystone site DOWN: $(printf "%s; " "${failed[@]}")"
+          if [ "$prev" = "up" ] || [ $((now - last_alert)) -ge 3600 ]; then
+            text "$msg"
+            echo "$now" > state/last_alert
+            echo "::error::$msg"
+            exit 1   # a failed run makes GitHub email the owner
+          fi
+          echo "Still down; last alert $(( (now - last_alert) / 60 )) min ago."
+
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: uptime-state-${{ github.run_id }}-${{ github.run_attempt }}
