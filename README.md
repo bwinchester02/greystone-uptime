@@ -4,6 +4,7 @@ A GitHub Actions job that checks the Greystone Estates West sites every 5 minute
 
 - https://vote.greystoneestateswest.com/
 - https://api.greystoneestateswest.com/health/ready
+- https://api.greystoneestateswest.com/health/worker (503 when the background worker's heartbeat is over 5 minutes old)
 - https://greystoneestateswest.com/
 
 When one goes down it sends a text through Twilio and fails the run (GitHub emails the repo owner), reminds every

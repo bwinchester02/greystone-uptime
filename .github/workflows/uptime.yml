@@ -61,6 +61,7 @@ jobs:
           }
           check "Voting site" "https://vote.greystoneestateswest.com/"
           check "Voting API"  "https://api.greystoneestateswest.com/health/ready"
+          check "Background worker" "https://api.greystoneestateswest.com/health/worker"
           check "HOA website" "https://greystoneestateswest.com/"
 
           mkdir -p state
